@@ -79,7 +79,7 @@ export default async function handler(req, res) {
   try {
     const uid = await requireGM(req, admin);
     if (!uid) return send(res, 403, { error: 'เฉพาะ GM เท่านั้น' });
-    if (!(await rateLimit(admin, `rules:${clientIp(req)}`, 20, 600))) {
+    if (!(await rateLimit(admin, `rules:${clientIp(req)}`, 120, 600))) {
       return send(res, 429, { error: 'ทำรายการบ่อยเกินไป กรุณารอสักครู่' });
     }
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
