@@ -1480,7 +1480,6 @@ async function gameModal(g) {
       <p class="form-msg" id="gfMsg" role="alert"></p>
       <div class="row-end"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn primary" type="submit">บันทึกเกม</button></div>
     </form>`, (d) => {
-      $('#coverFile', d).addEventListener('change', async (e) => {
     const rulesState = { url: '', list: [], i: 0 };
     const showRules = () => {
       const c = rulesState.list[rulesState.i];
@@ -1530,6 +1529,7 @@ async function gameModal(g) {
         btn.disabled = false;
       }
     });
+      $('#coverFile', d).addEventListener('change', async (e) => {  
       const slug = $('input[name="slug"]', d).value.trim().toLowerCase();
       await uploadCover(e.target.files[0], $('input[name="thumbnail_url"]', d), $('#coverUp', d), slug);
       e.target.value = '';
