@@ -970,6 +970,7 @@ const GM_VIEWS = {
     el.innerHTML = `
       <div class="toolbar"><span class="muted">${games.length} เกม</span>
         <input type="search" id="gq" placeholder="ค้นหาชื่อเกม, slug หรือหมวดหมู่" aria-label="ค้นหาเกม">
+        <button class="btn ghost sm" id="bulkRules" type="button">ดึงวิธีเล่นทุกเกม</button>
         <button class="btn primary sm" id="addGame">${icon('plus')} เพิ่มเกม</button></div>
       <div class="table-wrap"><table class="tbl">
           <thead><tr><th>ชื่อเกม</th><th>หมวดหมู่</th><th>ระดับขั้นต่ำ</th><th>สถานะ</th><th>แนะนำ</th><th>อัปเดต</th><th>ภาพหน้าจอ</th><th>ลิงก์เกม</th><th>การจัดการ</th></tr></thead>
@@ -986,6 +987,7 @@ const GM_VIEWS = {
             </tr>`).join('') || '<tr><td colspan="9" class="muted">ยังไม่มีเกม กด “เพิ่มเกม” เพื่อเริ่มต้น</td></tr>'}</tbody>
       </table></div>`;
     $('#addGame').onclick = () => gameModal(null);
+    $('#bulkRules').onclick = () => bulkRulesModal(games);
     $('#gq', el).addEventListener('input', (e) => {
       const s = e.target.value.trim().toLowerCase();
       $$('tbody tr[data-id]', el).forEach((tr) => { tr.hidden = !!s && !tr.dataset.s.includes(s); });
@@ -1279,6 +1281,83 @@ function reasonModal(u, action) {
         closeModal(); renderGM('users');
       }, $('#rfMsg', d));
     });
+  });
+}
+function bulkRulesModal(games) {
+  openModal(`
+    <h2>ดึงวิธีเล่นทุกเกมจากหน้าเกม</h2>
+    <p class="muted small">ระบบจะเปิดหน้าเกมของแต่ละเกม (${games.length} เกม) ดึงข้อความกติกา แล้วเขียนทับช่องวิธีเล่น ใช้เฉพาะกติกาที่พบจากกล่องกติกาหรือชุดหน้าสอนเล่นที่ชัดเจน เกมที่ไม่พบจะถูกข้ามและไม่เปลี่ยนข้อความเดิม ข้อความเดิมถูกสำรองไว้ก่อนทับทุกครั้ง ใช้เวลาประมาณหลายนาที เปิดหน้านี้ค้างไว้จนเสร็จ</p>
+    <label class="check"><input type="checkbox" id="bkOver" checked> เขียนทับเกมที่มีวิธีเล่นอยู่แล้ว</label>
+    <div class="row-end"><button type="button" class="btn ghost" data-close>ปิด / หยุด</button><button type="button" class="btn primary" id="bkGo">เริ่มดึง</button></div>
+    <p class="form-msg" id="bkSum" role="status"></p>
+    <div class="msg-list" id="bkLog" style="max-height:320px"></div>`, (d) => {
+    let stop = false;
+    d.addEventListener('close', () => { stop = true; }, { once: true });
+    $('#bkGo', d).onclick = async (e) => {
+      const btn = e.currentTarget;
+      const over = $('#bkOver', d).checked;
+      const log = $('#bkLog', d);
+      const sum = $('#bkSum', d);
+      const say = (t, cls = '') => {
+        const p = document.createElement('div');
+        p.className = `small ${cls}`;
+        p.textContent = t;
+        log.appendChild(p);
+        log.scrollTop = log.scrollHeight;
+      };
+      btn.disabled = true;
+      stop = false;
+      log.innerHTML = '';
+      sum.className = 'form-msg';
+      try {
+        const srcRows = await q(sb.from('game_sources').select('game_id, play_url'));
+        const urlOf = Object.fromEntries((srcRows || []).map((r) => [r.game_id, r.play_url]));
+        const todo = games.filter((g) => urlOf[g.id] && (over || !(g.how_to_play || '').trim()));
+        const total = todo.length;
+        let done = 0; let updated = 0; let skipped = 0; let failed = 0; let next = 0;
+        sum.textContent = `เริ่มดึง ${total} เกม...`;
+        const worker = async () => {
+          while (!stop && next < todo.length) {
+            const g = todo[next]; next += 1;
+            try {
+              const resp = await fetch('/api/fetch-rules', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.session?.access_token || ''}` },
+                body: JSON.stringify({ url: urlOf[g.id] }),
+              });
+              const raw = await resp.text();
+              let r = null;
+              try { r = JSON.parse(raw); } catch { /* ไม่ใช่ JSON */ }
+              if (!resp.ok) throw new Error(`${resp.status}: ${(r?.error || raw).replace(/\s+/g, ' ').slice(0, 80)}`);
+              const c = (r?.candidates || []).find((x) => !String(x.source).includes('ต้องตรวจและแก้เอง'));
+              const old = (g.how_to_play || '').trim();
+              if (!c) { skipped += 1; say(`– ${g.title}: ไม่พบกติกาที่ชัดเจน (ข้าม ไม่เปลี่ยนข้อความเดิม)`); }
+              else {
+                const text = String(c.text).trim().slice(0, 4000);
+                if (text === old) { skipped += 1; say(`= ${g.title}: เหมือนข้อความเดิม`); }
+                else {
+                  if (old) await q(sb.from('how_to_play_backup').insert({ game_id: g.id, old_text: old, new_text: text, source: c.source }));
+                  await q(sb.from('games').update({ how_to_play: text }).eq('id', g.id));
+                  updated += 1;
+                  say(`✓ ${g.title}: ${c.source} (${text.length} ตัวอักษร)`, 'ok');
+                }
+              }
+            } catch (err) { failed += 1; say(`✗ ${g.title}: ${err.message}`, 'err'); }
+            done += 1;
+            sum.textContent = `ดึงแล้ว ${done}/${total} · ใส่แล้ว ${updated} · ข้าม ${skipped} · ผิดพลาด ${failed}`;
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        sum.textContent = `${stop ? 'หยุดแล้ว' : 'เสร็จแล้ว'}: ดึง ${done}/${total} · ใส่แล้ว ${updated} · ข้าม ${skipped} · ผิดพลาด ${failed}`;
+        sum.className = failed ? 'form-msg err' : 'form-msg ok';
+        if (updated && location.hash === '#/gm/games') rerenderGM('games');
+      } catch (err) {
+        sum.textContent = err.message;
+        sum.className = 'form-msg err';
+      } finally {
+        btn.disabled = false;
+      }
+    };
   });
 }
 async function autoShot(gameId, force = false) {
