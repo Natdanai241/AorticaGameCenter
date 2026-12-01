@@ -1459,7 +1459,7 @@ async function gameModal(g) {
       <label>คำอธิบายสั้น<input name="short_description" maxlength="160" value="${esc(g?.short_description)}"></label>
       <label>รายละเอียด<textarea name="description" rows="4" maxlength="4000">${esc(g?.description)}</textarea></label>
       <label>วิธีเล่น / กติกา (แสดงในหน้าเกม)<textarea name="how_to_play" rows="5" maxlength="4000">${esc(g?.how_to_play)}</textarea></label>
-      <div class="row"><button type="button" class="btn ghost sm" id="rulesBtn">อัปเดตวิธีเล่นจากหน้าเกม</button></div>
+      <div class="row"><button type="button" class="btn ghost sm" id="rulesBtn">อัปเดตวิธีเล่นจากหน้าเกม</button><button type="button" class="btn ghost sm" id="rulesNext" hidden>ตัวเลือกถัดไป</button></div>
       <p class="muted small" id="rulesMsg"></p>
       <label>ภาพหน้าจอ (ลิงก์ HTTPS บรรทัดละ 1 รูป)<textarea name="screenshots" rows="3">${esc((g?.screenshots || []).join('\n'))}</textarea></label>
       <label>อัปโหลดภาพหน้าจอจากเครื่อง (เลือกได้หลายรูป)<input type="file" id="shotFiles" accept="image/*" multiple></label>
@@ -1480,31 +1480,35 @@ async function gameModal(g) {
       <p class="form-msg" id="gfMsg" role="alert"></p>
       <div class="row-end"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn primary" type="submit">บันทึกเกม</button></div>
     </form>`, (d) => {
-    const rulesState = { url: '', list: [], i: 0 };
+    const rulesState = { list: [], i: 0 };
+    const nextBtn = $('#rulesNext', d);
     const showRules = () => {
       const c = rulesState.list[rulesState.i];
       $('textarea[name="how_to_play"]', d).value = c.text.slice(0, 4000);
-      $('#rulesMsg', d).textContent = `ใส่ข้อความแล้ว: ตัวเลือก ${rulesState.i + 1}/${rulesState.list.length} (${c.source})${rulesState.list.length > 1 ? ' · กดปุ่มอีกครั้งเพื่อดูตัวเลือกอื่น' : ''} · ตรวจแล้วกด “บันทึกเกม”`;
+      $('#rulesMsg', d).textContent = `ใส่ข้อความแล้ว: ตัวเลือก ${rulesState.i + 1}/${rulesState.list.length} (${c.source})${rulesState.list.length > 1 ? ' · กด “ตัวเลือกถัดไป” เพื่อดูตัวเลือกอื่น' : ''} · ตรวจแล้วกด “บันทึกเกม”`;
+      nextBtn.hidden = rulesState.list.length < 2;
     };
     const rulesSay = (t, bad = false) => {
       const el = $('#rulesMsg', d);
       el.textContent = t;
       el.className = bad ? 'form-msg err' : 'form-msg ok';
     };
+    nextBtn.addEventListener('click', () => {
+      if (rulesState.list.length < 2) return;
+      rulesState.i = (rulesState.i + 1) % rulesState.list.length;
+      showRules();
+    });
     $('#rulesBtn', d).addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const url = $('input[name="play_url"]', d).value.trim();
-      if (rulesState.url === url && rulesState.list.length > 1) {
-        rulesState.i = (rulesState.i + 1) % rulesState.list.length;
-        showRules();
-        return;
-      }
       if (!/^https:\/\/\S+$/.test(url)) { rulesSay('กรุณาใส่ลิงก์เล่นเกม (ขึ้นต้นด้วย https://) ในช่องลิงก์เล่นเกมก่อน', true); return; }
       btn.disabled = true;
-      rulesSay('กำลังดึงวิธีเล่นจากหน้าเกม... (อาจใช้เวลาถึง 20 วินาที)');
+      nextBtn.hidden = true;
+      rulesSay('กำลังดึงวิธีเล่นจากหน้าเกมล่าสุด... (อาจใช้เวลาถึง 20 วินาที)');
       try {
         const resp = await fetch('/api/fetch-rules', {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.session?.access_token || ''}` },
           body: JSON.stringify({ url }),
         });
@@ -1521,7 +1525,7 @@ async function gameModal(g) {
           rulesSay(`ไม่พบข้อความกติกา (ดึงหน้าเกมได้ ${i.chars ?? '?'} ตัวอักษร สคริปต์ ${i.scripts ?? '?'} ชุด พบคำว่า “กติกา/วิธีเล่น” ในหน้า ${i.kwHtml ?? '?'} ครั้ง ในสคริปต์ ${i.kwJs ?? '?'} ครั้ง) ข้อความเดิมในช่องไม่ถูกเปลี่ยน`, true);
           return;
         }
-        Object.assign(rulesState, { url, list: r.candidates, i: 0 });
+        Object.assign(rulesState, { list: r.candidates, i: 0 });
         showRules();
       } catch (err) {
         rulesSay(`เกิดข้อผิดพลาด: ${err.message}`, true);
