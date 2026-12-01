@@ -50,7 +50,7 @@ async function fetchText(start, timeoutMs) {
       const r = await fetch(u, {
         redirect: 'manual',
         signal: ctl.signal,
-        headers: { 'User-Agent': 'AorticaRulesFetch/1.0', Accept: 'text/html,application/javascript,*/*' },
+        headers: { 'User-Agent': 'AorticaRulesFetch/1.0', Accept: 'text/html,application/javascript,*/*', 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
       });
       if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
         url = new URL(r.headers.get('location'), u).toString();
