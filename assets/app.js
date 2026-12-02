@@ -1458,8 +1458,8 @@ async function gameModal(g) {
       <label>ลิงก์ภาพปก (HTTPS)<input name="thumbnail_url" type="url" value="${esc(g?.thumbnail_url)}"></label>
       <label>คำอธิบายสั้น<input name="short_description" maxlength="160" value="${esc(g?.short_description)}"></label>
       <label>รายละเอียด<textarea name="description" rows="4" maxlength="4000">${esc(g?.description)}</textarea></label>
-      <label>วิธีเล่น / กติกา (แสดงในหน้าเกม)<textarea name="how_to_play" rows="5" maxlength="4000">${esc(g?.how_to_play)}</textarea></label>
-      <div class="row"><button type="button" class="btn ghost sm" id="rulesBtn">อัปเดตวิธีเล่นจากหน้าเกม</button><button type="button" class="btn ghost sm" id="rulesNext" hidden>ตัวเลือกถัดไป</button></div>
+      <label>วิธีเล่น / กติกา (แสดงในหน้าเกม)<textarea name="how_to_play" rows="5" maxlength="12000">${esc(g?.how_to_play)}</textarea></label>
+      <div class="row"><button type="button" class="btn ghost sm" id="rulesBtn">อัปเดตวิธีเล่นจากหน้าเกม</button><button type="button" class="btn ghost sm" id="rulesNext" hidden>ตัวเลือกถัดไป</button><button type="button" class="btn ghost sm" id="rulesAll" hidden>ใส่ทั้งหมดเรียงต่อกัน</button></div>
       <p class="muted small" id="rulesMsg"></p>
       <label>ภาพหน้าจอ (ลิงก์ HTTPS บรรทัดละ 1 รูป)<textarea name="screenshots" rows="3">${esc((g?.screenshots || []).join('\n'))}</textarea></label>
       <label>อัปโหลดภาพหน้าจอจากเครื่อง (เลือกได้หลายรูป)<input type="file" id="shotFiles" accept="image/*" multiple></label>
@@ -1480,13 +1480,17 @@ async function gameModal(g) {
       <p class="form-msg" id="gfMsg" role="alert"></p>
       <div class="row-end"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn primary" type="submit">บันทึกเกม</button></div>
     </form>`, (d) => {
+        const HTP_MAX = 12000;
     const rulesState = { list: [], i: 0 };
     const nextBtn = $('#rulesNext', d);
+    const allBtn = $('#rulesAll', d);
     const showRules = () => {
       const c = rulesState.list[rulesState.i];
-      $('textarea[name="how_to_play"]', d).value = c.text.slice(0, 4000);
-      $('#rulesMsg', d).textContent = `ใส่ข้อความแล้ว: ตัวเลือก ${rulesState.i + 1}/${rulesState.list.length} (${c.source})${rulesState.list.length > 1 ? ' · กด “ตัวเลือกถัดไป” เพื่อดูตัวเลือกอื่น' : ''} · ตรวจแล้วกด “บันทึกเกม”`;
-      nextBtn.hidden = rulesState.list.length < 2;
+      const n = rulesState.list.length;
+      $('textarea[name="how_to_play"]', d).value = c.text.slice(0, HTP_MAX);
+      $('#rulesMsg', d).textContent = `ใส่ข้อความแล้ว: ตัวเลือก ${rulesState.i + 1}/${n} (${c.source})${n > 1 ? ' · กด “ตัวเลือกถัดไป” เพื่อสลับ หรือ “ใส่ทั้งหมดเรียงต่อกัน”' : ''} · ตรวจแล้วกด “บันทึกเกม”`;
+      nextBtn.hidden = n < 2;
+      allBtn.hidden = n < 2;
     };
     const rulesSay = (t, bad = false) => {
       const el = $('#rulesMsg', d);
@@ -1498,12 +1502,27 @@ async function gameModal(g) {
       rulesState.i = (rulesState.i + 1) % rulesState.list.length;
       showRules();
     });
+    allBtn.addEventListener('click', () => {
+      const n = rulesState.list.length;
+      if (n < 2) return;
+      let text = rulesState.list.map((c, i) => `— ${i + 1}/${n} —\n${c.text.trim()}`).join('\n\n');
+      let cutNote = false;
+      if (text.length > HTP_MAX) {
+        const cut = text.slice(0, HTP_MAX);
+        const nl = cut.lastIndexOf('\n');
+        text = nl > 0 ? cut.slice(0, nl) : cut;
+        cutNote = true;
+      }
+      $('textarea[name="how_to_play"]', d).value = text;
+      rulesSay(`ใส่ทั้งหมด ${n} ส่วนเรียงต่อกันแล้ว (${text.length.toLocaleString('th-TH')} ตัวอักษร)${cutNote ? ` · ยาวเกิน ${HTP_MAX.toLocaleString('th-TH')} ตัวอักษร จึงตัดส่วนท้ายออก` : ''} · ตรวจแล้วกด “บันทึกเกม”`, cutNote);
+    });
     $('#rulesBtn', d).addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const url = $('input[name="play_url"]', d).value.trim();
       if (!/^https:\/\/\S+$/.test(url)) { rulesSay('กรุณาใส่ลิงก์เล่นเกม (ขึ้นต้นด้วย https://) ในช่องลิงก์เล่นเกมก่อน', true); return; }
       btn.disabled = true;
       nextBtn.hidden = true;
+      allBtn.hidden = true;
       rulesSay('กำลังดึงวิธีเล่นจากหน้าเกมล่าสุด... (อาจใช้เวลาถึง 20 วินาที)');
       try {
         const resp = await fetch('/api/fetch-rules', {
@@ -1532,11 +1551,6 @@ async function gameModal(g) {
       } finally {
         btn.disabled = false;
       }
-    });
-      $('#coverFile', d).addEventListener('change', async (e) => {  
-      const slug = $('input[name="slug"]', d).value.trim().toLowerCase();
-      await uploadCover(e.target.files[0], $('input[name="thumbnail_url"]', d), $('#coverUp', d), slug);
-      e.target.value = '';
     });
       $('#shotFiles', d).addEventListener('change', async (e) => {
       const area = $('textarea[name="screenshots"]', d);
