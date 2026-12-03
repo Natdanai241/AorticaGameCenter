@@ -642,13 +642,81 @@ async function renderGame(id) {
         </div>
       </article>
       ${g.description ? `<section class="block card prose"><h2>รายละเอียดเกม</h2><p>${esc(g.description).replace(/\n/g, '<br>')}</p></section>` : ''}
-      ${g.how_to_play ? `<section class="block card prose" id="howTo"><h2>วิธีเล่น</h2><p>${esc(g.how_to_play).replace(/\n/g, '<br>')}</p></section>` : ''}
+      ${g.how_to_play ? `<section class="block card prose" id="howTo"><h2>วิธีเล่น</h2><div class="howto-body" id="howBody" tabindex="0"></div><div class="howto-nav" id="howNav" hidden><button class="btn ghost sm" type="button" id="howPrev">‹ ก่อนหน้า</button><span class="muted small" id="howPos"></span><button class="btn primary sm" type="button" id="howNext">ถัดไป ›</button></div></section>` : ''}
       ${shots.length ? `<section class="block"><h2>ภาพหน้าจอ</h2><div class="shots">${shots.map((u) => `<img src="${esc(u)}" alt="ภาพหน้าจอ ${esc(g.title)}" loading="lazy">`).join('')}</div></section>` : ''}
       <section class="block card" id="msgBox"></section>`;
       $('#howBtn')?.addEventListener('click', () => $('#howTo').scrollIntoView({ behavior: 'smooth' }));
+      mountHowTo(g.how_to_play);
       bindFav();
     await mountMessages(g.id);
   } catch (e) { main().innerHTML = errorBox(e.message, '#/library'); }
+}
+// แบ่งข้อความวิธีเล่นเป็นหน้า ๆ: แยกตามบรรทัด "— 1/3 —" ก่อน แล้วแบ่งต่อตามหัวข้อ "▸" หรือย่อหน้าเมื่อยาว
+function howToPages(text) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  const PAGE = 900;
+  const pack = (units, sep) => {
+    const out = [];
+    let cur = '';
+    for (const u of units) {
+      if (cur && (cur + sep + u).length > PAGE) { out.push(cur); cur = u; }
+      else cur = cur ? cur + sep + u : u;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  const splitLong = (b) => {
+    const units = b.split(/\n{2,}/).flatMap((p) => (p.length > PAGE * 1.3 ? pack(p.split('\n'), '\n') : [p]));
+    return pack(units, '\n\n');
+  };
+  const top = t.split(/^— \d+\/\d+ —[ \t]*$/m).map((s) => s.trim()).filter(Boolean);
+  const pages = [];
+  for (const chunk of (top.length ? top : [t])) {
+    const steps = chunk.split(/\n(?=▸ )/).map((s) => s.trim()).filter(Boolean);
+    for (const b of (steps.length >= 2 ? steps : [chunk])) {
+      if (b.length <= PAGE * 1.3) pages.push(b); else pages.push(...splitLong(b));
+    }
+  }
+  return pages;
+}
+
+// แสดงวิธีเล่นทีละหน้า มีปุ่มก่อนหน้า/ถัดไป และปัดซ้าย-ขวาบนมือถือ
+function mountHowTo(text) {
+  const body = $('#howBody');
+  if (!body) return;
+  const pages = howToPages(text);
+  const html = (p) => esc(p).replace(/^▸ (.+)$/m, '<b class="howt">$1</b>').replace(/\n/g, '<br>');
+  let i = 0;
+  const draw = () => {
+    body.innerHTML = html(pages[i] || '');
+    $('#howPos').textContent = `หน้า ${i + 1}/${pages.length}`;
+    $('#howPrev').disabled = i === 0;
+    $('#howNext').disabled = i === pages.length - 1;
+  };
+  if (pages.length < 2) { body.innerHTML = html(pages[0] || ''); return; }
+  $('#howNav').hidden = false;
+  const go2 = (n) => {
+    if (n < 0 || n >= pages.length) return;
+    i = n;
+    draw();
+    $('#howTo').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  $('#howPrev').onclick = () => go2(i - 1);
+  $('#howNext').onclick = () => go2(i + 1);
+  body.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') go2(i - 1);
+    if (e.key === 'ArrowRight') go2(i + 1);
+  });
+  let x0 = null;
+  body.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  body.addEventListener('touchend', (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    x0 = null;
+    if (Math.abs(dx) > 60) go2(dx < 0 ? i + 1 : i - 1);
+  });
+  draw();
 }
 async function mountMessages(gameId) {
   const box = $('#msgBox'); if (!box) return;
@@ -1329,17 +1397,27 @@ function bulkRulesModal(games) {
               let r = null;
               try { r = JSON.parse(raw); } catch { /* ไม่ใช่ JSON */ }
               if (!resp.ok) throw new Error(`${resp.status}: ${(r?.error || raw).replace(/\s+/g, ' ').slice(0, 80)}`);
-              const c = (r?.candidates || []).find((x) => !String(x.source).includes('ต้องตรวจและแก้เอง'));
+              const parts = (r?.candidates || []).filter((x) => !String(x.source).includes('ต้องตรวจและแก้เอง'));
               const old = (g.how_to_play || '').trim();
-              if (!c) { skipped += 1; say(`– ${g.title}: ไม่พบกติกาที่ชัดเจน (ข้าม ไม่เปลี่ยนข้อความเดิม)`); }
+              if (!parts.length) { skipped += 1; say(`– ${g.title}: ไม่พบกติกาที่ชัดเจน (ข้าม ไม่เปลี่ยนข้อความเดิม)`); }
               else {
-                const text = String(c.text).trim().slice(0, 4000);
+                const n = parts.length;
+                let text = n > 1
+                  ? parts.map((p, i) => `— ${i + 1}/${n} —\n${String(p.text).trim()}`).join('\n\n')
+                  : String(parts[0].text).trim();
+                let cutNote = '';
+                if (text.length > 12000) {
+                  const cut = text.slice(0, 12000);
+                  const nl = cut.lastIndexOf('\n');
+                  text = nl > 0 ? cut.slice(0, nl) : cut;
+                  cutNote = ' · ตัดส่วนท้าย (ยาวเกิน 12,000)';
+                }
                 if (text === old) { skipped += 1; say(`= ${g.title}: เหมือนข้อความเดิม`); }
                 else {
-                  if (old) await q(sb.from('how_to_play_backup').insert({ game_id: g.id, old_text: old, new_text: text, source: c.source }));
+                  if (old) await q(sb.from('how_to_play_backup').insert({ game_id: g.id, old_text: old, new_text: text, source: parts.map((p) => p.source).join(' + ').slice(0, 300) }));
                   await q(sb.from('games').update({ how_to_play: text }).eq('id', g.id));
                   updated += 1;
-                  say(`✓ ${g.title}: ${c.source} (${text.length} ตัวอักษร)`, 'ok');
+                  say(`✓ ${g.title}: ${n} ส่วน (${text.length} ตัวอักษร)${cutNote}`, 'ok');
                 }
               }
             } catch (err) { failed += 1; say(`✗ ${g.title}: ${err.message}`, 'err'); }
