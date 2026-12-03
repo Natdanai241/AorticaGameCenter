@@ -337,3 +337,6 @@ body.fs-active{overflow:hidden}
 body.has-chrome .site-foot{padding-bottom:calc(var(--tab-h) + 24px + env(safe-area-inset-bottom))}
 @media (min-width:860px){body.has-chrome .site-foot{padding-bottom:28px}}
 .check a{color:var(--cyan)}
+.howto-body{color:var(--muted);min-height:96px;outline:none;overflow-wrap:anywhere}
+.howto-body .howt{display:block;font-size:17px;color:var(--text);margin-bottom:6px}
+.howto-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px}
