@@ -1630,6 +1630,11 @@ async function gameModal(g) {
         btn.disabled = false;
       }
     });
+    $('#coverFile', d).addEventListener('change', async (e) => {
+      const slug = $('input[name="slug"]', d).value.trim().toLowerCase();
+      await uploadCover(e.target.files[0], $('input[name="thumbnail_url"]', d), $('#coverUp', d), slug);
+      e.target.value = '';
+    });
       $('#shotFiles', d).addEventListener('change', async (e) => {
       const area = $('textarea[name="screenshots"]', d);
       const slug = $('input[name="slug"]', d).value.trim().toLowerCase();
