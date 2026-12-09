@@ -1631,6 +1631,7 @@ async function gameModal(g) {
       }
     });
     $('#coverFile', d).addEventListener('change', async (e) => {
+      toast('เลือกไฟล์ปกแล้ว');
       const slug = $('input[name="slug"]', d).value.trim().toLowerCase();
       await uploadCover(e.target.files[0], $('input[name="thumbnail_url"]', d), $('#coverUp', d), slug);
       e.target.value = '';
