@@ -1039,6 +1039,7 @@ const GM_VIEWS = {
       <div class="toolbar"><span class="muted">${games.length} เกม</span>
         <input type="search" id="gq" placeholder="ค้นหาชื่อเกม, slug หรือหมวดหมู่" aria-label="ค้นหาเกม">
         <button class="btn ghost sm" id="bulkRules" type="button">ดึงวิธีเล่นทุกเกม</button>
+        <button class="btn ghost sm" id="bulkText" type="button">อัปเดตคำอธิบายทุกเกม</button>
         <button class="btn primary sm" id="addGame">${icon('plus')} เพิ่มเกม</button></div>
       <div class="table-wrap"><table class="tbl">
           <thead><tr><th>ชื่อเกม</th><th>หมวดหมู่</th><th>ระดับขั้นต่ำ</th><th>สถานะ</th><th>แนะนำ</th><th>อัปเดต</th><th>ภาพหน้าจอ</th><th>ลิงก์เกม</th><th>การจัดการ</th></tr></thead>
@@ -1056,6 +1057,7 @@ const GM_VIEWS = {
       </table></div>`;
     $('#addGame').onclick = () => gameModal(null);
     $('#bulkRules').onclick = () => bulkRulesModal(games);
+    $('#bulkText').onclick = () => bulkTextModal(games, allCats);
     $('#gq', el).addEventListener('input', (e) => {
       const s = e.target.value.trim().toLowerCase();
       $$('tbody tr[data-id]', el).forEach((tr) => { tr.hidden = !!s && !tr.dataset.s.includes(s); });
@@ -1438,6 +1440,237 @@ function bulkRulesModal(games) {
     };
   });
 }
+// สรุปกติกา → รายละเอียด (ไม่เกิน 4 บรรทัด) และคำอธิบายสั้นแบบชวนเล่น ไม่ใช้ AI ภายนอก ฟรี ทำงานในเบราว์เซอร์
+const Summ = (() => {
+  const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
+
+  function cutWords(s, max) {
+    const t = String(s).trim();
+    if (t.length <= max) return t;
+    if (SEG) {
+      let out = '';
+      for (const { segment } of SEG.segment(t)) {
+        if ((out + segment).length > max) break;
+        out += segment;
+      }
+      return out.trim();
+    }
+    const cut = t.slice(0, max);
+    const sp = cut.lastIndexOf(' ');
+    return (sp > max * 0.5 ? cut.slice(0, sp) : cut).trim();
+  }
+
+  const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2300}-\u{23FF}\u{2460}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu;
+  const cleanLine = (s) => String(s)
+    .replace(EMOJI, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/^\s*(▸|•|[-–]|\d+[.)])\s*/, '')
+    .replace(/[“”"]/g, '')
+    .replace(/\s[?×=+]\s/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tidy = (s) => s.replace(/[\s:=—\-·,]+$/, '').trim();
+
+  const WIN = /(ชนะ|แชมป์|แพ้|รอด|หนี|เป้าหมาย|สูงสุด|สูงที่สุด|มากที่สุด|มากสุด|แต้ม|คะแนน|พิชิต)/;
+  const GOAL_STRONG = /(ชนะ|แชมป์|แพ้|รอดชีวิต|หนีรอด|พิชิต|จบเกม)/;
+  const GOAL_WEAK = /(แต้ม|คะแนน|สูงสุด|สูงที่สุด|มากที่สุด|มากสุด|ครบ \d)/;
+  const FLOW = /(ตาคุณ|เทิร์น|จั่ว|ทอย|เลือก|วาง|เดิน|เล่นการ์ด|ล็อก|ทาย|เดา|ผลัดกัน|แจก|สับ|เปิดการ์ด|หัน|แข่งกัน)/;
+  const UI = /(แตะ|กดปุ่ม|กด |คลิก|เลื่อน|ปุ่ม|ชั่วคราว|กฎพิเศษ|แนะนำ|หมายเหตุ|ลูกศร)/;
+
+  // ย่อประโยคให้พอดีโดยตัดที่ขอบวลี (ไทยเว้นวรรคระหว่างวลี) และพยายามเก็บวลีที่เป็นใจความแพ้/ชนะไว้
+  function compress(u, max, ellipsis = true) {
+    const t = tidy(u);
+    if (t.length <= max) return t;
+    const ph = t.split(' ').filter(Boolean);
+    let key = ph.findIndex((p) => WIN.test(p));
+    if (key < 0) key = 0;
+    let lo = key;
+    let hi = key;
+    let len = ph[key].length;
+    if (len > max) return tidy(cutWords(ph[key], max)) + (ellipsis ? '…' : '');
+    let progress = true;
+    while (progress) {
+      progress = false;
+      if (lo > 0 && len + 1 + ph[lo - 1].length <= max && key - lo < 2) { lo -= 1; len += 1 + ph[lo].length; progress = true; }
+      if (hi < ph.length - 1 && len + 1 + ph[hi + 1].length <= max) { hi += 1; len += 1 + ph[hi].length; progress = true; }
+    }
+    const body = ph.slice(lo, hi + 1).join(' ');
+    return ellipsis ? `${tidy(body)}${hi < ph.length - 1 ? '…' : ''}` : tidy(body);
+  }
+
+  const noisy = (t) => {
+    const sym = (t.match(/[A-Za-z0-9×÷=+·?\/%<>°±]/g) || []).length;
+    return sym / t.length > 0.22 || /^[\d×=+·?]/.test(t);
+  };
+
+  function parseUnits(text) {
+    const out = [];
+    let head = '';
+    const lines = String(text || '').replace(/^— \d+\/\d+ —\s*$/gm, '').split('\n');
+    for (const raw of lines) {
+      const line = cleanLine(raw);
+      if (!line) continue;
+      const bullet = /^\s*•/.test(raw);
+      const heading = /^\s*▸/.test(raw) || (!bullet && line.length <= 24 && !/[.!:]/.test(line));
+      if (heading) { head = line; continue; }
+      const parts = line.length > 110 ? line.split(/(?<=[.!…])\s+|\s—\s/) : [line];
+      for (const p of parts) {
+        const t = p.trim();
+        if (t.length >= 18 && /[ก-๙]/.test(t) && !noisy(t)) out.push({ t, head });
+      }
+    }
+    return out;
+  }
+
+  const goalScore = (x) => (/(เป้าหมาย|ชนะ|จบ)/.test(x.head) ? 4 : 0) + (GOAL_STRONG.test(x.t) ? 4 : 0) + (GOAL_WEAK.test(x.t) ? 2 : 0);
+  const flowScore = (x) => (FLOW.test(x.t) ? 3 : 0) + (/(ตา|เทิร์น|ขั้น|วิธี)/.test(x.head) ? 2 : 0);
+
+  function makeDescription(rules, maxLines = 4, maxLen = 92) {
+    const us = parseUnits(rules).map((x, i) => ({ ...x, i }));
+    if (!us.length) return '';
+    const used = new Set();
+    const take = (score, pred) => {
+      const c = us.filter((x) => !used.has(x.i) && !UI.test(x.t) && pred(x))
+        .map((x) => ({ x, s: score(x) - x.i * 0.01 + (x.t.length >= 30 && x.t.length <= 130 ? 0.5 : 0) }))
+        .sort((a, b) => b.s - a.s)[0];
+      if (!c || c.s <= 0.3) return null;
+      used.add(c.x.i);
+      return c.x;
+    };
+    const lines = [];
+    const STORY = /(^คุณ|ติดอยู่|ถูกขัง|ฆาตกร|ไล่ตาม|ตลาด|สวนสัตว์|ผจญภัย|ภารกิจ|ศึก|ลานประลอง|ปราสาท|เมือง|เกาะ|ขบวน)/;
+    const intro = us.find((x) => !UI.test(x.t) && x.t.length >= 30 && goalScore(x) === 0 && STORY.test(x.t))
+      || us.find((x) => !UI.test(x.t) && x.t.length >= 40 && goalScore(x) === 0 && !FLOW.test(x.t));
+    if (intro) { used.add(intro.i); lines.push(intro); }
+    const flow = take(flowScore, (x) => flowScore(x) > 0);
+    if (flow) lines.push(flow);
+    const goal = take(goalScore, (x) => goalScore(x) > 0);
+    if (goal) lines.push(goal);
+    if (lines.length < maxLines) { const ex = take((x) => goalScore(x) + flowScore(x), (x) => goalScore(x) + flowScore(x) > 0); if (ex) lines.push(ex); }
+    if (!lines.length) lines.push(...us.slice(0, 3));
+    return lines.slice(0, maxLines).map((x) => compress(x.t, maxLen)).join('\n');
+  }
+
+  const OPEN = ['ศึกสุดมันส์!', 'ลุ้นระทึกทุกตา!', 'สนุกเกินห้ามใจ!', 'พร้อมลุยหรือยัง?', 'ท้าทายสมองและโชค!', 'มันส์จนวางไม่ลง!'];
+  const CLOSE = ['มาลองเล่นกันเลย!', 'เข้ามาเล่นเลย!', 'ลุยกันเลย!', 'ห้ามพลาด!'];
+  const hash = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+
+  const BAD_START = /^(—|-|·|มาก|สูง|เมื่อ|ถ้า|แต่|ส่วน|และ|ที่|ของ|ใน|จะ|ได้|ให้|คุณได้|ทุกคน|ตาม|จาก|ครบ \d)/;
+  const BAD_END = /(ที่|ของ|ใน|และ|หรือ|กับ|เป็น|ให้|จะ|คือ|แต่|ได้|ใบ|คน|ตัว|ๆ|ต่อ|แล้ว|เมื่อ|ถ้า|คุณ|ไป|มา|จาก|โดย|ตาม|ทุก|ครบ|ละ)$/;
+
+  // หาวลีใจความหลัก (ชนะ/เป้าหมาย/เรื่องราว) ที่ครบความและไม่ถูกตัดกลางคำ ความยาวไม่เกิน room
+  function bestGist(us, room) {
+    let best = null;
+    const STORY = /(^คุณ|ติดอยู่|ถูกขัง|ฆาตกร|ไล่ตาม|ตลาด|สวนสัตว์|ผจญภัย|ภารกิจ|ศึก|ลานประลอง|ปราสาท|พิชิต)/;
+    for (const x of us) {
+      if (UI.test(x.t)) continue;
+      const base = goalScore(x) + (STORY.test(x.t) ? 2 : 0);
+      if (base <= 0) continue;
+      const ph = tidy(x.t).split(' ').filter(Boolean);
+      for (let i = 0; i < ph.length; i += 1) {
+        let w = '';
+        for (let j = i; j < ph.length; j += 1) {
+          const next = w ? `${w} ${ph[j]}` : ph[j];
+          if (next.length > room) break;
+          w = next;
+          if (w.length < 16) continue;
+          if (w.includes('…') || (w.match(/\d+/g) || []).length >= 2 || BAD_START.test(w) || BAD_END.test(w) || noisy(w)) continue;
+          const sc = base + (WIN.test(w) ? 3 : 0) + (i === 0 ? 1 : 0) + (j === ph.length - 1 ? 1 : 0) + (w.length >= 26 ? 1 : 0) - x.i * 0.02;
+          if (!best || sc > best.sc) best = { w, sc };
+        }
+      }
+    }
+    return best ? best.w : '';
+  }
+
+  function makeShort({ title = '', description = '', categories = [], modes = [] }, seed = 0, maxLen = 80) {
+    const h = hash(title) + seed;
+    const cat = categories.join(' ');
+    let open = OPEN[h % OPEN.length];
+    if (/ไพ่|การ์ด/.test(cat)) open = ['ไพ่สุดมันส์!', 'ลุ้นทุกใบ!'][h % 2];
+    else if (/ปริศนา/.test(cat)) open = ['ท้าทายสมอง!', 'คิดให้ไว ชนะให้ได้!'][h % 2];
+    else if (/ผจญภัย/.test(cat)) open = 'ผจญภัยสุดตื่นเต้น!';
+    else if (/แอ็กชัน|แอคชัน/.test(cat)) open = 'แอ็กชันสุดมันส์!';
+    else if (/กีฬา/.test(cat)) open = 'ศึกกีฬาสุดมัน!';
+    let close = CLOSE[(h >> 3) % CLOSE.length];
+    if (modes.includes('multi')) close = 'ชวนเพื่อนมาลองเลย!';
+    else if (modes.length === 1 && modes[0] === 'single') close = 'เล่นคนเดียวก็สนุก!';
+    const room = maxLen - open.length - close.length - 2;
+    const us = parseUnits(description).map((x, i) => ({ ...x, i }));
+    const gist = bestGist(us, Math.max(room, 0));
+    if (!gist) return `${open} ${cutWords(String(title).split(/\s[·—–-]\s/)[0].trim(), Math.max(room, 8))} ${close}`.trim();
+    return `${open} ${gist} ${close}`;
+  }
+  return { makeDescription, makeShort };
+})();
+
+function bulkTextModal(games, allCats) {
+  openModal(`
+    <h2>อัปเดตรายละเอียดและคำอธิบายสั้นทุกเกม</h2>
+    <p class="muted small">สรุปจากช่อง “วิธีเล่น” ของแต่ละเกม ได้รายละเอียด (ไม่เกิน 4 บรรทัด) แล้วสร้างคำอธิบายสั้นแบบชวนเล่นจากรายละเอียดนั้น (ไม่เกินประมาณ 80 ตัวอักษร) ทำงานในเบราว์เซอร์ ฟรี ไม่ใช้ AI ภายนอก ผลเป็นร่างอัตโนมัติ คุณภาพต่างกันตามกติกาของแต่ละเกม แนะนำให้ “ดูตัวอย่างก่อน” อ่านผลก่อนบันทึกจริง เกมที่ไม่มีวิธีเล่นจะถูกข้าม ข้อความเดิมถูกสำรองไว้ก่อนทับทุกครั้ง</p>
+    <label class="check"><input type="checkbox" id="btDry" checked> ดูตัวอย่างก่อน (ยังไม่บันทึก)</label>
+    <label class="check"><input type="checkbox" id="btOver" checked> เขียนทับคำอธิบายที่มีอยู่แล้ว</label>
+    <div class="row-end"><button type="button" class="btn ghost" data-close>ปิด / หยุด</button><button type="button" class="btn primary" id="btGo">เริ่ม</button></div>
+    <p class="form-msg" id="btSum" role="status"></p>
+    <div class="msg-list" id="btLog" style="max-height:340px"></div>`, (d) => {
+    let stop = false;
+    d.addEventListener('close', () => { stop = true; }, { once: true });
+    $('#btGo', d).onclick = async (e) => {
+      const btn = e.currentTarget;
+      const dry = $('#btDry', d).checked;
+      const over = $('#btOver', d).checked;
+      const log = $('#btLog', d);
+      const sum = $('#btSum', d);
+      const say = (t, cls = '') => {
+        const p = document.createElement('div');
+        p.className = `small ${cls}`;
+        p.style.whiteSpace = 'pre-wrap';
+        p.textContent = t;
+        log.appendChild(p);
+        log.scrollTop = log.scrollHeight;
+      };
+      btn.disabled = true;
+      stop = false;
+      log.innerHTML = '';
+      sum.className = 'form-msg';
+      let done = 0; let updated = 0; let skipped = 0; let failed = 0;
+      const nameOf = (id) => (allCats || []).find((c) => c.id === id)?.name_th;
+      for (const g of games) {
+        if (stop) break;
+        done += 1;
+        try {
+          const rules = (g.how_to_play || '').trim();
+          if (!rules) { skipped += 1; say(`– ${g.title}: ยังไม่มีวิธีเล่น (ข้าม)`); continue; }
+          const desc = Summ.makeDescription(rules);
+          if (!desc) { skipped += 1; say(`– ${g.title}: สรุปจากวิธีเล่นไม่ได้ (ข้าม)`); continue; }
+          const catNames = (g.category_ids?.length ? g.category_ids : (g.category_id ? [g.category_id] : [])).map(nameOf).filter(Boolean);
+          const short = Summ.makeShort({ title: g.title, description: desc, categories: catNames, modes: g.modes || [] }, 0);
+          const patch = {};
+          if (over || !(g.description || '').trim()) patch.description = desc;
+          if (over || !(g.short_description || '').trim()) patch.short_description = short;
+          if (!Object.keys(patch).length) { skipped += 1; say(`= ${g.title}: มีคำอธิบายอยู่แล้ว (ข้าม)`); continue; }
+          say(`${dry ? '◦' : '✓'} ${g.title}\n   สั้น: ${patch.short_description ?? '(ใช้ของเดิม)'}\n   รายละเอียด: ${(patch.description ?? '(ใช้ของเดิม)').split('\n').join(' / ')}`, dry ? '' : 'ok');
+          if (!dry) {
+            await q(sb.from('game_text_backup').insert({
+              game_id: g.id,
+              old_description: g.description || '',
+              old_short: g.short_description || '',
+              new_description: patch.description ?? g.description ?? '',
+              new_short: patch.short_description ?? g.short_description ?? '',
+            }));
+            await q(sb.from('games').update(patch).eq('id', g.id));
+          }
+          updated += 1;
+        } catch (err) { failed += 1; say(`✗ ${g.title}: ${err.message}`, 'err'); }
+        sum.textContent = `ตรวจแล้ว ${done}/${games.length} · ${dry ? 'จะใส่' : 'ใส่แล้ว'} ${updated} · ข้าม ${skipped} · ผิดพลาด ${failed}`;
+      }
+      sum.textContent = `${stop ? 'หยุดแล้ว' : 'เสร็จแล้ว'}${dry ? ' (ดูตัวอย่าง ยังไม่ได้บันทึก)' : ''}: ตรวจ ${done}/${games.length} · ${dry ? 'จะใส่' : 'ใส่แล้ว'} ${updated} · ข้าม ${skipped} · ผิดพลาด ${failed}`;
+      sum.className = failed ? 'form-msg err' : 'form-msg ok';
+      if (!dry && updated && location.hash === '#/gm/games') rerenderGM('games');
+      btn.disabled = false;
+    };
+  });
+}
 async function autoShot(gameId, force = false) {
   toast('กำลังแคปภาพหน้าจอเกม... (ไม่เกิน 1 นาที)');
   try {
@@ -1535,7 +1768,10 @@ async function gameModal(g) {
       <p class="muted small" id="coverUp"></p>
       <label>ลิงก์ภาพปก (HTTPS)<input name="thumbnail_url" type="url" value="${esc(g?.thumbnail_url)}"></label>
       <label>คำอธิบายสั้น<input name="short_description" maxlength="160" value="${esc(g?.short_description)}"></label>
+      <div class="row"><button type="button" class="btn ghost sm" id="shortGen">สร้างคำอธิบายสั้นจากรายละเอียด</button></div>
       <label>รายละเอียด<textarea name="description" rows="4" maxlength="4000">${esc(g?.description)}</textarea></label>
+      <div class="row"><button type="button" class="btn ghost sm" id="descGen">สร้างรายละเอียดจากวิธีเล่น</button></div>
+      <p class="muted small" id="descMsg"></p>
       <label>วิธีเล่น / กติกา (แสดงในหน้าเกม)<textarea name="how_to_play" rows="5" maxlength="12000">${esc(g?.how_to_play)}</textarea></label>
       <div class="row"><button type="button" class="btn ghost sm" id="rulesBtn">อัปเดตวิธีเล่นจากหน้าเกม</button><button type="button" class="btn ghost sm" id="rulesNext" hidden>ตัวเลือกถัดไป</button><button type="button" class="btn ghost sm" id="rulesAll" hidden>ใส่ทั้งหมดเรียงต่อกัน</button></div>
       <p class="muted small" id="rulesMsg"></p>
@@ -1641,6 +1877,29 @@ async function gameModal(g) {
       const slug = $('input[name="slug"]', d).value.trim().toLowerCase();
       await uploadShots(e.target.files, area, $('#shotUp', d), slug);
       e.target.value = '';
+    });
+    let shortSeed = 0;
+    const descSay = (t, bad = false) => {
+      const el = $('#descMsg', d);
+      el.textContent = t;
+      el.className = bad ? 'form-msg err' : 'form-msg ok';
+    };
+    $('#descGen', d).addEventListener('click', () => {
+      const out = Summ.makeDescription($('textarea[name="how_to_play"]', d).value);
+      if (!out) { descSay('ยังไม่มีข้อความวิธีเล่นพอให้สรุป กรุณาใส่หรือดึงวิธีเล่นก่อน', true); return; }
+      $('textarea[name="description"]', d).value = out;
+      descSay(`สร้างรายละเอียดแล้ว (${out.split('\n').length} บรรทัด) ตรวจและแก้ได้ก่อนกด “บันทึกเกม”`);
+    });
+    $('#shortGen', d).addEventListener('click', () => {
+      const typed = $('textarea[name="description"]', d).value || '';
+      const base = typed.trim() ? typed : Summ.makeDescription($('textarea[name="how_to_play"]', d).value || '');
+      if (!base) { descSay('ต้องมีรายละเอียดหรือวิธีเล่นก่อน จึงจะสร้างคำอธิบายสั้นได้', true); return; }
+      const catNames = $$('input[name="category_ids"]:checked', d).map((x) => cats.find((c) => c.id === x.value)?.name_th).filter(Boolean);
+      const modes = $$('input[name="modes"]:checked', d).map((x) => x.value);
+      const out = Summ.makeShort({ title: $('input[name="title"]', d).value, description: base, categories: catNames, modes }, shortSeed);
+      shortSeed += 1;
+      $('input[name="short_description"]', d).value = out;
+      descSay(`สร้างคำอธิบายสั้นแล้ว (${out.length} ตัวอักษร) กดอีกครั้งเพื่อสลับสำนวน ตรวจก่อนกด “บันทึกเกม”`);
     });
     $('#gf', d).addEventListener('submit', (ev) => {
       ev.preventDefault();
