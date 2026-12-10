@@ -1681,7 +1681,8 @@ async function autoShot(gameId, force = false) {
     if (location.hash === '#/gm/games') rerenderGM('games');
   } catch (e) { toast(e.message, 'err'); }
 }
-async function resizeToJpeg(file, maxW = 1280) {
+const COVER_RATIO = 1199 / 1312; // อัตราส่วนภาพปกมาตรฐาน (Beach Bound) ≈ 11:12
+async function resizeToJpeg(file, maxW = 1280, ratio = 0) {
   const dataUrl = await new Promise((ok, no) => {
     const r = new FileReader();
     r.onload = () => ok(r.result);
@@ -1694,11 +1695,22 @@ async function resizeToJpeg(file, maxW = 1280) {
     i.onerror = () => no(new Error('ไฟล์นี้ไม่ใช่รูปภาพที่รองรับ'));
     i.src = dataUrl;
   });
-  const scale = Math.min(1, maxW / img.naturalWidth);
-  const c = document.createElement('canvas');
-  c.width = Math.round(img.naturalWidth * scale);
-  c.height = Math.round(img.naturalHeight * scale);
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+ const c = document.createElement('canvas');
+  if (ratio) {
+    // ครอปกึ่งกลางให้ได้อัตราส่วนที่กำหนด
+    let sw = img.naturalWidth; let sh = img.naturalHeight;
+    if (sw / sh > ratio) sw = Math.round(sh * ratio); else sh = Math.round(sw / ratio);
+    const sx = Math.round((img.naturalWidth - sw) / 2);
+    const sy = Math.round((img.naturalHeight - sh) / 2);
+    c.width = Math.min(maxW, sw);
+    c.height = Math.round(c.width / ratio);
+    c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  } else {
+    const scale = Math.min(1, maxW / img.naturalWidth);
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  }
   return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('แปลงภาพไม่สำเร็จ'))), 'image/jpeg', 0.85));
 }
 
@@ -1713,7 +1725,7 @@ async function uploadShots(files, area, status, slug) {
   for (let i = 0; i < list.length; i += 1) {
     status.textContent = `กำลังอัปโหลดรูปที่ ${i + 1}/${list.length}...`;
     try {
-      const blob = await resizeToJpeg(list[i]);
+      const blob = await resizeToJpeg(file, 1100, COVER_RATIO);
       const path = `manual/${folder}/${Date.now()}-${i}.jpg`;
       const { error } = await sb.storage.from('game-media').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
       if (error) throw new Error(error.message);
