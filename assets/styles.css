@@ -340,3 +340,10 @@ body.has-chrome .site-foot{padding-bottom:calc(var(--tab-h) + 24px + env(safe-ar
 .howto-body{color:var(--muted);min-height:96px;outline:none;overflow-wrap:anywhere}
 .howto-body .howt{display:block;font-size:17px;color:var(--text);margin-bottom:6px}
 .howto-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px}
+.gcard .thumb img:not(.bg) {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: 1199 / 1312;
+  object-fit: cover;
+}
