@@ -1725,7 +1725,7 @@ async function uploadShots(files, area, status, slug) {
   for (let i = 0; i < list.length; i += 1) {
     status.textContent = `กำลังอัปโหลดรูปที่ ${i + 1}/${list.length}...`;
     try {
-      const blob = await resizeToJpeg(file, 1100, COVER_RATIO);
+      const blob = await resizeToJpeg(list[i]);
       const path = `manual/${folder}/${Date.now()}-${i}.jpg`;
       const { error } = await sb.storage.from('game-media').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
       if (error) throw new Error(error.message);
@@ -1742,7 +1742,7 @@ async function uploadCover(file, input, status, slug) {
   const folder = (slug || 'game').replace(/[^a-z0-9-]/g, '') || 'game';
   status.textContent = 'กำลังอัปโหลดภาพปก...';
   try {
-    const blob = await resizeToJpeg(file);
+    const blob = await resizeToJpeg(file, 1100, COVER_RATIO);
     const path = `covers/${folder}/${Date.now()}.jpg`;
     const { error } = await sb.storage.from('game-media').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
     if (error) throw new Error(error.message);
